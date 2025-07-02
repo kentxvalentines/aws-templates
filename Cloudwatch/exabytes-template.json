@@ -1,0 +1,74 @@
+{
+        "agent": {
+            "metrics_collection_interval": 60,
+            "run_as_user": "root"
+        },
+        "logs": {
+            "logs_collected": {
+              "files": {
+                    "collect_list": [
+                      {
+                            "file_path": "/var/www/celcomdigi.daythree.ai/log/*",
+                            "log_group_name": "EC2-Instances-Logging",
+                            "log_stream_name": "{instance_id}-ipak5 Server",
+                            "timestamp_format": "%H:%M:%S %y %b %-d"
+                      },
+          {
+                            "file_path": "/var/log/apache2/access.log",
+                            "log_group_name": "apache-accces-Logging",
+                            "log_stream_name": "{instance_id}-ipak5 Apache2-accesslog",
+                            "timestamp_format": "%H:%M:%S %y %b %-d"
+                      },
+          {
+                            "file_path": "/var/log/apache2/error.log",
+                            "log_group_name": "apache-error-Logging",
+                            "log_stream_name": "{instance_id}-ipak5-Apache2-errorlog",
+                            "timestamp_format": "%H:%M:%S %y %b %-d"
+                      },
+          {
+                            "file_path": "/var/log/ps.log",
+                            "log_group_name": "process-logging",
+                            "log_stream_name": "{instance_id}-ipak5-processes-log",
+                            "timestamp_format": "%H:%M:%S %y %b %-d"
+                      }
+                          
+                    ]
+            }
+          }
+        },
+                "metrics": {
+                        "namespace" : "ec2-Metrics",
+                        "append_dimensions": {
+                                "AutoScalingGroupName": "${aws:AutoScalingGroupName}",
+                                "ImageId": "${aws:ImageId}",
+                                "InstanceId": "${aws:InstanceId}",
+                                "InstanceType": "${aws:InstanceType}"
+                        },
+                        "metrics_collected": {
+                                "disk": {
+                                        "measurement": [
+                                                "used_percent",
+                                                {"name": "free", "rename": "DISK_FREE", "unit": "Gigabytes"},
+                                                  "total",
+                                                  "used"
+                                        ],
+                                        "ignore_file_system_types": [
+                                                "sysfs", "devtmpfs"
+                                          ],
+                                        "metrics_collection_interval": 60,
+                                        "resources": [
+                                                "/",
+                                                "/tmp"
+                                        ]
+                                },
+                                "mem": {
+                                        "measurement": [
+                                                "mem_used_percent",
+                                                "mem_used",
+                                                "mem_total"
+                                        ],
+                                        "metrics_collection_interval": 60
+                                }
+                        }
+                }
+}
