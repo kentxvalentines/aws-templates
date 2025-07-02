@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Child template to configure auto start-stop for a SINGLE ECS service.
+  This template is called by a parent stack and should not be deployed directly.
+
+Parameters:
+  ECSClusterName:
+    Type: String
+    Description: The name of the ECS cluster.
+  ECSServiceName:
+    Type: String
+    Description: The name of the specific ECS service to schedule.
+  StartTimeUTC:
+    Type: String
+    Description: 'The time to start the ECS service (in HH:MM format, UTC).'
+    Default: '00:00' # Corresponds to 6:00 AM MYT
+  StopTimeUTC:
+    Type: String
+    Description: 'The time to stop the ECS service (in HH:MM format, UTC).'
+    Default: '18:00' # Corresponds to 2:00 AM MYT
+  DesiredCapacity:
+    Type: Number
+    Description: The desired number of tasks to run when the service is started.
+    Default: 1
+
+Resources:
+  ServiceScalableTarget:
+    Type: 'AWS::ApplicationAutoScaling::ScalableTarget'
+    Properties:
+      ServiceNamespace: ecs
+      ResourceId: !Sub 'service/${ECSClusterName}/${ECSServiceName}'
+      ScalableDimension: ecs:service:DesiredCount
+      MinCapacity: 0
+      MaxCapacity: !Ref DesiredCapacity
+
+  StartScheduledAction:
+    Type: 'AWS::ApplicationAutoScaling::ScheduledAction'
+    Properties:
+      ServiceNamespace: ecs
+      ResourceId: !Ref ServiceScalableTarget
+      ScalableDimension: ecs:service:DesiredCount
+      ScheduledActionName: !Sub '${ECSServiceName}-AutoStart'
+      Schedule: !Sub "cron(0 ${split(':', StartTimeUTC)[1]} ${split(':', StartTimeUTC)[0]} * * ? *)"
+      ScalableTargetAction:
+        MinCapacity: !Ref DesiredCapacity
+        MaxCapacity: !Ref DesiredCapacity
+
+  StopScheduledAction:
+    Type: 'AWS::ApplicationAutoScaling::ScheduledAction'
+    Properties:
+      ServiceNamespace: ecs
+      ResourceId: !Ref ServiceScalableTarget
+      ScalableDimension: ecs:service:DesiredCount
+      ScheduledActionName: !Sub '${ECSServiceName}-AutoStop'
+      Schedule: !Sub "cron(0 ${split(':', StopTimeUTC)[1]} ${split(':', StopTimeUTC)[0]} * * ? *)"
+      ScalableTargetAction:
+        MinCapacity: 0
+        MaxCapacity: 0
+
+Outputs:
+  ServiceScheduled:
+    Description: The name of the ECS service that has been scheduled.
+    Value: !Ref ECSServiceName

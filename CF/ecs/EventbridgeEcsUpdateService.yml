@@ -1,0 +1,74 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'CloudFormation template for EventBridge Scheduler to update ECS service'
+
+Parameters:
+  ClusterName:
+    Type: String
+    Description: Name of the ECS cluster
+  ServiceName:
+    Type: String
+    Description: Name of the ECS service to update
+  DesiredCount:
+    Type: Number
+    Description: Desired task count to set
+    Default: 0
+  ScheduleExpression:
+    Type: String
+    Description: Schedule expression (e.g., "cron(0 20 * * ? *)")
+    Default: "cron(0 20 * * ? *)"
+  ScheduleName:
+    Type: String
+    Description: Name for the EventBridge schedule
+    Default: "ECSServiceScaleDownSchedule"
+
+Resources:
+  EventBridgeSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "EventBridgeScheduler-${AWS::StackName}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: ECSUpdateServicePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecs:UpdateService
+                  - ecs:DescribeServices
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/${ClusterName}/${ServiceName}"
+
+  ECSServiceUpdateSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Ref ScheduleName
+      Description: Schedule to update ECS service desired count
+      ScheduleExpression: !Ref ScheduleExpression
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn: !Sub "arn:aws:scheduler:::aws-sdk:ecs:updateService"
+        RoleArn: !GetAtt EventBridgeSchedulerRole.Arn
+        Input: !Sub |
+          {
+            "cluster": "${ClusterName}",
+            "service": "${ServiceName}",
+            "desiredCount": ${DesiredCount}
+          }
+
+Outputs:
+  ScheduleName:
+    Description: Name of the created EventBridge schedule
+    Value: !Ref ECSServiceUpdateSchedule
+  IAMRoleArn:
+    Description: ARN of the IAM role created for EventBridge Scheduler
+    Value: !GetAtt EventBridgeSchedulerRole.Arn

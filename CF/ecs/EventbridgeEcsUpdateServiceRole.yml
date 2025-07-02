@@ -1,0 +1,49 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'IAM Role for EventBridge Scheduler to update ECS services'
+
+Parameters:
+  ClusterName:
+    Type: String
+    Description: Name of the ECS cluster containing the service
+  ServiceName:
+    Type: String
+    Description: Name of the ECS service to update
+  RoleName:
+    Type: String
+    Description: Name for the IAM role
+    Default: "EventBridgeScheduler-ECSRole"
+
+Resources:
+  EventBridgeSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              
+      Policies:
+        - PolicyName: "ECSServiceUpdatePolicy"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecs:UpdateService
+                  - ecs:DescribeServices
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/${ClusterName}/${ServiceName}"
+
+Outputs:
+  RoleArn:
+    Description: ARN of the created IAM role
+    Value: !GetAtt EventBridgeSchedulerRole.Arn
+  RoleName:
+    Description: Name of the created IAM role
+    Value: !Ref EventBridgeSchedulerRole

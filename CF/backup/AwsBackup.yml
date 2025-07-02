@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'CloudFormation template to configure daily backups for EC2 instances based on tags, with a 35-day retention period.'
+
+Parameters:
+  BackupTagKey:
+    Description: 'The tag key used to identify EC2 instances for backup (e.g., "Backup").'
+    Type: String
+    Default: 'Backup'
+  
+  BackupTagValue:
+    Description: 'The tag value used to identify EC2 instances for backup (e.g., "true").'
+    Type: String
+    Default: 'true'
+
+  BackupVaultName:
+    Description: 'Name for the backup vault.'
+    Type: String
+    Default: 'EC2-Daily-Backup-Vault'
+
+  BackupScheduleExpression:
+    Description: 'Cron expression for the backup schedule (e.g., "cron(0 5 ? * * *)" for daily at 5 AM UTC).'
+    Type: String
+    Default: 'cron(0 5 ? * * *)'
+
+Resources:
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: backup.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+      Path: /
+
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Properties:
+      BackupVaultName: !Ref BackupVaultName
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    DependsOn: BackupVault
+    Properties:
+      BackupPlan:
+        BackupPlanName: 'EC2-Daily-Backup-Plan'
+        BackupPlanRule:
+          - RuleName: 'Daily-EC2-Backups'
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: !Ref BackupScheduleExpression
+            StartWindowMinutes: 60
+            CompletionWindowMinutes: 180
+            Lifecycle:
+              DeleteAfterDays: 35
+  
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !GetAtt BackupPlan.BackupPlanId
+      BackupSelection:
+        SelectionName: 'EC2-Instance-Tag-Selection'
+        IamRoleArn: !GetAtt BackupRole.Arn
+        ListOfTags:
+          - ConditionType: STRINGEQUALS
+            ConditionKey: !Ref BackupTagKey
+            ConditionValue: !Ref BackupTagValue
+
+Outputs:
+  BackupPlanId:
+    Description: 'The ID of the created backup plan.'
+    Value: !GetAtt BackupPlan.BackupPlanId
+  BackupVaultName:
+    Description: 'The name of the backup vault.'
+    Value: !Ref BackupVault
+  BackupTagName:
+    Description: 'The tag key used for backup selection.'
+    Value: !Ref BackupTagKey
+  BackupTagValue:
+    Description: 'The tag value used for backup selection.'
+    Value: !Ref BackupTagValue

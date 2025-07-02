@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Schedule EC2 instance start/stop using EventBridge Scheduler
+
+Parameters:
+  InstanceIds:
+    Type: CommaDelimitedList
+    Description: List of EC2 instance IDs to manage (e.g.,
+      i-1234567890abcdef,i-9876543210fedcba)
+  StartSchedule:
+    Type: String
+    Description: Cron expression for start schedule (e.g., "cron(0 8 ? * MON-FRI *)")
+    Default: cron(0 8 ? * MON-FRI *)
+  StopSchedule:
+    Type: String
+    Description: Cron expression for stop schedule (e.g., "cron(0 20 ? * MON-FRI *)")
+    Default: cron(0 20 ? * MON-FRI *)
+  Timezone:
+    Type: String
+    Description: Timezone for schedules (e.g., "America/New_York")
+    Default: UTC
+
+Resources:
+  SchedulerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub EC2SchedulerRole-${AWS::StackName}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - scheduler.amazonaws.com
+            Action:
+              - sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: EC2StartStopPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:StartInstances
+                  - ec2:StopInstances
+                  - ec2:DescribeInstances
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    ec2:ResourceTag/Scheduled: 'true'
+
+  EC2StartSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub EC2Start-${AWS::StackName}
+      Description: Starts EC2 instances on schedule
+      ScheduleExpression: !Ref StartSchedule
+      ScheduleExpressionTimezone: !Ref Timezone
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !Sub arn:aws:scheduler:::aws-sdk:ec2:startInstances
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "InstanceIds": ${InstanceIds},
+            "DryRun": false
+          }
+
+  EC2StopSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub EC2Stop-${AWS::StackName}
+      Description: Stops EC2 instances on schedule
+      ScheduleExpression: !Ref StopSchedule
+      ScheduleExpressionTimezone: !Ref Timezone
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !Sub arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "InstanceIds": ${InstanceIds},
+            "DryRun": false
+          }
+
+Outputs:
+  StartScheduleName:
+    Description: Name of the start schedule
+    Value: !Ref EC2StartSchedule
+  StopScheduleName:
+    Description: Name of the stop schedule
+    Value: !Ref EC2StopSchedule
+  SchedulerRoleARN:
+    Description: ARN of the scheduler execution role
+    Value: !GetAtt SchedulerExecutionRole.Arn
