@@ -40,6 +40,11 @@ Parameters:
 
 Resources:
   # Security Groups
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      VpcId: !Ref VpcId
+
   EcsSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -49,7 +54,7 @@ Resources:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: !Ref VpcCIDR
+          CidrIp: !GetAtt Vpc.CidrBlock
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-ecs-sg
@@ -500,8 +505,6 @@ Resources:
       Port: 80
       Protocol: HTTP
 
-Conditions:
-  # No conditions needed now since we'll always use Secrets Manager
 
 Outputs:
   LoadBalancerDNS:

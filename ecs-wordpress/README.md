@@ -1,3 +1,70 @@
+# WordPress on ECS with RDS and EFS
+
+## Overview
+This CloudFormation template deploys a highly available WordPress installation on AWS ECS with:
+- Amazon RDS MySQL database
+- EFS for persistent storage
+- Application Load Balancer with HTTPS
+- Automatic secret management using AWS Secrets Manager
+
+## Key Features
+- **Automatic Secret Management**:
+  - RDS master credentials automatically generated and rotated every 30 days
+  - Separate WordPress application credentials with restricted permissions
+  - No manual password management required
+
+- **Security**:
+  - Secrets never exposed in templates or parameters
+  - Least privilege IAM roles
+  - Encrypted storage (EFS and RDS)
+
+## Deployment
+
+### Prerequisites
+- AWS CLI configured with appropriate permissions
+- Domain name for your WordPress site
+- ACM certificate for the domain (will be created automatically)
+
+### Deployment Steps
+1. Clone this repository
+2. Run the deployment script:
+```bash
+./deploy.sh \
+  --stack-name YourStackName \
+  --vpc-id vpc-123456 \
+  --pub-subnets subnet-123456,subnet-789012 \
+  --priv-subnet1 subnet-345678 \
+  --domain yourdomain.com \
+  --db-user your_db_user
+```
+
+3. The deployment will:
+   - Create all necessary AWS resources
+   - Generate secure database credentials
+   - Set up automatic rotation for RDS master password
+   - Output the WordPress URL when complete
+
+## Managing Secrets
+- **RDS Master Credentials**:
+  - Automatically rotated every 30 days
+  - Accessed via AWS Secrets Manager console
+  - Used only for administrative purposes
+
+- **WordPress DB Credentials**:
+  - Static credentials with limited permissions
+  - Accessed via AWS Secrets Manager console
+  - Used by WordPress application
+
+## Maintenance
+- To update the stack, modify the template and redeploy
+- To delete the stack, use AWS CloudFormation console
+- All secrets will be automatically deleted with stack deletion
+
+## Troubleshooting
+- Check CloudFormation events for deployment issues
+- Verify ACM certificate validation completed
+- Ensure DNS records point to the ALB
+
 # cloudformation-templates
 
 ## Getting started
