@@ -18,6 +18,10 @@ Parameters:
     Type: String
     Description: Domain name for the WordPress site (for ACM certificate)
 
+  HostedZoneId:
+    Type: String
+    Description: Route53 Hosted Zone ID for automatic DNS validation
+
   DatabaseName:
     Type: String
     Description: Name of the WordPress database
@@ -111,9 +115,20 @@ Resources:
     Properties:
       DomainName: !Ref DomainName
       ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref DomainName
+          HostedZoneId: !Ref HostedZoneId
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-certificate
+
+  CertificateValidation:
+    Type: AWS::CertificateManager::CertificateValidation
+    Properties:
+      CertificateArn: !Ref Certificate
+      ValidationRecordFQDN: !GetAtt Certificate.DomainValidationOptions.0.ResourceRecord.Name
+      ValidationRecordValue: !GetAtt Certificate.DomainValidationOptions.0.ResourceRecord.Value
+
 
   # RDS MySQL Database
   RdsInstance:

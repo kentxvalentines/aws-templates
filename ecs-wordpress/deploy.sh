@@ -27,6 +27,7 @@ function show_help {
     echo "  -i, --priv-subnet1 ID    Private subnet 1 ID (AZ-1)"
     echo "  -d, --domain DOMAIN      Domain name for WordPress"
     echo "  -u, --db-user USER       Database username (used for RDS master account)"
+    echo "  -z, --hosted-zone ID     Optional Route53 Hosted Zone ID for DNS validation"
     echo "  -h, --help               Show this help message"
     echo ""
     echo "Example:"
@@ -66,6 +67,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -u|--db-user)
             DB_USER="$2"
+            shift 2
+            ;;
+        -z|--hosted-zone)
+            HOSTED_ZONE_ID="$2"
             shift 2
             ;;
         -h|--help)
@@ -117,6 +122,9 @@ echo "  Public Subnets: $PUBLIC_SUBNETS"
 echo "  Private Subnet 1 (AZ-1): $PRIVATE_SUBNET1"
 echo "  Domain Name: $DOMAIN_NAME"
 echo "  Database User: $DB_USER (will be used for RDS master account)"
+if [ -n "$HOSTED_ZONE_ID" ]; then
+    echo "  Route53 Hosted Zone ID: $HOSTED_ZONE_ID (will be used for ACM validation)"
+fi
 echo ""
 read -p "Do you want to continue? (y/n) " -n 1 -r
 echo ""
@@ -130,7 +138,8 @@ PARAMETERS="ParameterKey=VpcId,ParameterValue=$VPC_ID \
     ParameterKey=PublicSubnetIds,ParameterValue=\"$PUBLIC_SUBNETS\" \
     ParameterKey=PrivateSubnet1,ParameterValue=$PRIVATE_SUBNET1 \
     ParameterKey=DomainName,ParameterValue=$DOMAIN_NAME \
-    ParameterKey=DatabaseUser,ParameterValue=$DB_USER"
+    ParameterKey=DatabaseUser,ParameterValue=$DB_USER \
+    ParameterKey=HostedZoneId,ParameterValue=$HOSTED_ZONE_ID"
 
 # Deploy stack
 echo -e "${YELLOW}Deploying CloudFormation stack...${NC}"
@@ -140,6 +149,22 @@ aws cloudformation create-stack \
     --parameters $PARAMETERS \
     --capabilities CAPABILITY_IAM \
     --region "$REGION"
+
+# Print deployment status
+echo -e "\n${YELLOW}Stack deployment status:${NC}"
+aws cloudformation describe-stacks \
+    --stack-name "$STACK_NAME" \
+    --region "$REGION" \
+    --query "Stacks[0].StackStatus" \
+    --output text
+
+# Print recent events
+echo -e "\n${YELLOW}Recent stack events:${NC}"
+aws cloudformation describe-stack-events \
+    --stack-name "$STACK_NAME" \
+    --region "$REGION" \
+    --query "StackEvents[0:10].{Time:Timestamp, Resource:LogicalResourceId, Status:ResourceStatus, Reason:ResourceStatusReason}" \
+    --output table
 
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}Stack creation initiated successfully!${NC}"
