@@ -24,10 +24,11 @@ function show_help {
     echo "  -r, --region REGION      AWS region (default: from AWS CLI config, or us-east-1)"
     echo "  -v, --vpc-id VPC_ID      VPC ID"
     echo "  -p, --pub-subnets IDS    Comma-separated list of public subnet IDs (minimum 2)"
-    echo "  -i, --priv-subnet1 ID    Private subnet 1 ID (AZ-1)"
+    echo "  -i, --priv-subnets IDS   Comma-separated list of private subnet IDs for ECS/RDS/EFS (minimum 2)"
     echo "  -d, --domain DOMAIN      Domain name for WordPress"
     echo "  -u, --db-user USER       Database username (used for RDS master account)"
     echo "  -z, --hosted-zone ID     Optional Route53 Hosted Zone ID for DNS validation"
+    echo "  -c, --vpc-cidr CIDR      VPC CIDR block (default: 10.0.0.0/16)"
     echo "  -h, --help               Show this help message"
     echo ""
     echo "Example:"
@@ -57,8 +58,8 @@ while [[ $# -gt 0 ]]; do
             PUBLIC_SUBNETS="$2"
             shift 2
             ;;
-        -i|--priv-subnet1)
-            PRIVATE_SUBNET1="$2"
+        -i|--priv-subnets)
+            PRIVATE_SUBNETS="$2"
             shift 2
             ;;
         -d|--domain)
@@ -71,6 +72,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -z|--hosted-zone)
             HOSTED_ZONE_ID="$2"
+            shift 2
+            ;;
+        -c|--vpc-cidr)
+            VPC_CIDR="$2"
             shift 2
             ;;
         -h|--help)
@@ -95,8 +100,8 @@ if [ -z "$PUBLIC_SUBNETS" ]; then
     echo -e "${RED}Error:${NC} Public subnets are required (comma-separated list)"
     MISSING_PARAMS=1
 fi
-if [ -z "$PRIVATE_SUBNET1" ]; then
-    echo -e "${RED}Error:${NC} Private Subnet 1 ID is required"
+if [ -z "$PRIVATE_SUBNETS" ]; then
+    echo -e "${RED}Error:${NC} Private subnets are required (comma-separated list)"
     MISSING_PARAMS=1
 fi
 if [ -z "$DOMAIN_NAME" ]; then
@@ -107,11 +112,27 @@ if [ -z "$DB_USER" ]; then
     echo -e "${YELLOW}Warning:${NC} Database user not specified, using default 'wordpress'"
     DB_USER="wordpress"
 fi
+if [ -z "$VPC_CIDR" ]; then
+    echo -e "${YELLOW}Warning:${NC} VPC CIDR not specified, using default '10.0.0.0/16'"
+    VPC_CIDR="10.0.0.0/16"
+fi
 if [ $MISSING_PARAMS -eq 1 ]; then
     echo ""
     show_help
     exit 1
 fi
+
+# Create S3 bucket if it doesn't exist
+BUCKET_NAME="mykasih-wp-bin"
+BUCKET_REGION="ap-southeast-5"
+if ! aws s3api head-bucket --bucket "$BUCKET_NAME" 2>/dev/null; then
+    echo -e "${YELLOW}Creating S3 bucket: $BUCKET_NAME in region $BUCKET_REGION...${NC}"
+    aws s3api create-bucket --bucket "$BUCKET_NAME" --region "$BUCKET_REGION" --create-bucket-configuration LocationConstraint=$BUCKET_REGION
+fi
+
+# Upload WordPress folder to S3
+echo -e "${YELLOW}Uploading wordpress/ folder to S3...${NC}"
+aws s3 sync wordpress/ s3://$BUCKET_NAME/wordpress/
 
 # Confirm deployment
 echo -e "${YELLOW}You are about to deploy the WordPress ECS stack with these parameters:${NC}"
@@ -119,7 +140,8 @@ echo "  Stack Name: $STACK_NAME"
 echo "  Region: $REGION"
 echo "  VPC ID: $VPC_ID"
 echo "  Public Subnets: $PUBLIC_SUBNETS"
-echo "  Private Subnet 1 (AZ-1): $PRIVATE_SUBNET1"
+echo "  Private Subnets: $PRIVATE_SUBNETS"
+echo "  VPC CIDR: $VPC_CIDR"
 echo "  Domain Name: $DOMAIN_NAME"
 echo "  Database User: $DB_USER (will be used for RDS master account)"
 if [ -n "$HOSTED_ZONE_ID" ]; then
@@ -136,10 +158,19 @@ fi
 # Build parameters string
 PARAMETERS="ParameterKey=VpcId,ParameterValue=$VPC_ID \
     ParameterKey=PublicSubnetIds,ParameterValue=\"$PUBLIC_SUBNETS\" \
-    ParameterKey=PrivateSubnet1,ParameterValue=$PRIVATE_SUBNET1 \
+    ParameterKey=PrivateSubnetIds,ParameterValue=\"$PRIVATE_SUBNETS\" \
     ParameterKey=DomainName,ParameterValue=$DOMAIN_NAME \
     ParameterKey=DatabaseUser,ParameterValue=$DB_USER \
-    ParameterKey=HostedZoneId,ParameterValue=$HOSTED_ZONE_ID"
+    ParameterKey=HostedZoneId,ParameterValue=$HOSTED_ZONE_ID \
+    ParameterKey=VpcCidr,ParameterValue=$VPC_CIDR"
+
+# Check if stack exists and is in a failed state
+STACK_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION" --query "Stacks[0].StackStatus" --output text 2>/dev/null)
+if [[ "$STACK_STATUS" == "ROLLBACK_COMPLETE" || "$STACK_STATUS" == "ROLLBACK_FAILED" ]]; then
+    echo -e "${YELLOW}Stack is in a failed state ($STACK_STATUS). Deleting stack before re-creating...${NC}"
+    aws cloudformation delete-stack --stack-name "$STACK_NAME" --region "$REGION"
+    aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME" --region "$REGION"
+fi
 
 # Deploy stack
 echo -e "${YELLOW}Deploying CloudFormation stack...${NC}"
@@ -177,12 +208,38 @@ else
     exit 1
 fi
 
-# Wait for stack creation to complete
-echo -e "${YELLOW}Waiting for stack creation to complete...${NC}"
-aws cloudformation wait stack-create-complete --stack-name "$STACK_NAME" --region "$REGION"
-
-if [ $? -eq 0 ]; then
-    echo -e "${GREEN}Stack creation completed successfully!${NC}"
+# Monitor stack creation with detailed periodic status updates
+echo -e "${YELLOW}Monitoring stack creation (checking every 10 seconds)...${NC}"
+while true; do
+    # Get stack status and latest event
+    STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION" \
+        --query "Stacks[0].StackStatus" --output text)
+    LATEST_EVENT=$(aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --region "$REGION" \
+        --max-items 1 --query "StackEvents[0]")
+    
+    if [[ "$STATUS" == *"ROLLBACK"* ]]; then
+        echo -e "${RED}Stack creation failed with status: $STATUS${NC}"
+        LOGICAL_ID=$(echo "$LATEST_EVENT" | jq -r '.LogicalResourceId')
+        STATUS_REASON=$(echo "$LATEST_EVENT" | jq -r '.ResourceStatusReason')
+        echo -e "${YELLOW}Latest resource: $LOGICAL_ID${NC}"
+        echo -e "${YELLOW}Reason: $STATUS_REASON${NC}"
+        echo -e "${YELLOW}Check the AWS CloudFormation console for details.${NC}"
+        exit 1
+    elif [[ "$STATUS" == "CREATE_COMPLETE" ]]; then
+        echo -e "${GREEN}Stack creation completed successfully!${NC}"
+        break
+    else
+        LOGICAL_ID=$(echo "$LATEST_EVENT" | jq -r '.LogicalResourceId')
+        RESOURCE_STATUS=$(echo "$LATEST_EVENT" | jq -r '.ResourceStatus')
+        STATUS_REASON=$(echo "$LATEST_EVENT" | jq -r '.ResourceStatusReason')
+        echo -e "${YELLOW}Current stack status: $STATUS${NC}"
+        echo -e "${YELLOW}Latest resource: $LOGICAL_ID (status: $RESOURCE_STATUS)${NC}"
+        if [[ "$STATUS_REASON" != "null" ]]; then
+            echo -e "${YELLOW}Reason: $STATUS_REASON${NC}"
+        fi
+        sleep 10
+    fi
+done
     
     # Get the outputs
     ALB_DNS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION" \

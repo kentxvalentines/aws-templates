@@ -10,9 +10,9 @@ Parameters:
     Type: List<AWS::EC2::Subnet::Id>
     Description: A list of public subnet IDs for the ALB
 
-  PrivateSubnet1:
-    Type: AWS::EC2::Subnet::Id
-    Description: Private subnet in AZ-1 for ECS, RDS, and EFS
+  PrivateSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Comma-separated list of private subnet IDs for ECS, RDS, and EFS (minimum 2 AZs)
 
   DomainName:
     Type: String
@@ -21,7 +21,6 @@ Parameters:
   HostedZoneId:
     Type: String
     Description: Route53 Hosted Zone ID for automatic DNS validation
-
   DatabaseName:
     Type: String
     Description: Name of the WordPress database
@@ -37,18 +36,153 @@ Parameters:
     Description: Instance type for the RDS instance
     Default: db.t3.small
 
+  DatabaseStorageType:
+    Type: String
+    Description: Storage type for the RDS instance
+    Default: gp3
+    AllowedValues:
+      - gp2
+      - gp3
+      - io1
+
   EcsInstanceType:
     Type: String
     Description: Instance type for the ECS cluster
     Default: t3.small
 
-Resources:
-  # Security Groups
-  Vpc:
-    Type: AWS::EC2::VPC
-    Properties:
-      VpcId: !Ref VpcId
+  VpcCidr:
+    Type: String
+    Description: The CIDR block for the VPC.
+    Default: 10.0.0.0/16
 
+Resources:
+  DataSyncS3Location:
+    Type: AWS::DataSync::LocationS3
+    Properties:
+      S3BucketArn: !Sub arn:aws:s3:::mykasih-wp-bin
+      Subdirectory: /wordpress
+      S3Config:
+        BucketAccessRoleArn: !GetAtt DataSyncS3Role.Arn
+
+  DataSyncEfsLocation:
+    Type: AWS::DataSync::LocationEFS
+    DependsOn:
+      - EfsMountTarget1
+      - EfsMountTarget2
+    Properties:
+      EfsFilesystemArn: !GetAtt EfsFileSystem.Arn
+      Subdirectory: !Sub /${AWS::StackName}
+      Ec2Config:
+        SecurityGroupArns:
+          - !Join
+            - ''
+            - - 'arn:aws:ec2:'
+              - !Ref AWS::Region
+              - ':'
+              - !Ref AWS::AccountId
+              - ':security-group/'
+              - !Ref EfsSecurityGroup
+        SubnetArn: !Join
+          - ''
+          - - 'arn:aws:ec2:'
+            - !Ref AWS::Region
+            - ':'
+            - !Ref AWS::AccountId
+            - ':subnet/'
+            - !Select [0, !Ref PrivateSubnetIds]
+
+  DataSyncTask:
+    Type: AWS::DataSync::Task
+    Properties:
+      SourceLocationArn: !Ref DataSyncS3Location
+      DestinationLocationArn: !Ref DataSyncEfsLocation
+      Name: !Sub ${AWS::StackName}-wordpress-efs-population
+      Options:
+        VerifyMode: ONLY_FILES_TRANSFERRED
+        OverwriteMode: ALWAYS
+        Atime: BEST_EFFORT
+        Mtime: PRESERVE
+        Uid: NONE
+        Gid: NONE
+        PreserveDeletedFiles: PRESERVE
+        PreserveDevices: NONE
+        PosixPermissions: PRESERVE
+        TaskQueueing: ENABLED
+        TransferMode: CHANGED
+
+  StartDataSyncTaskLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: datasync-start-task
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - datasync:StartTaskExecution
+                Resource: !GetAtt DataSyncTask.TaskArn
+
+  StartDataSyncTaskLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-start-datasync-task
+      Runtime: python3.9
+      Handler: index.lambda_handler
+      Role: !GetAtt StartDataSyncTaskLambdaRole.Arn
+      Timeout: 30
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+
+          def lambda_handler(event, context):
+              request_type = event['RequestType']
+              if request_type == 'Delete':
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                  return
+
+              try:
+                  datasync = boto3.client('datasync')
+                  task_arn = event['ResourceProperties']['TaskArn']
+                  datasync.start_task_execution(TaskArn=task_arn)
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+              except Exception as e:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {'Error': str(e)})
+
+  StartDataSyncTaskCustomResource:
+    Type: AWS::CloudFormation::CustomResource
+    DependsOn: 
+      - DataSyncTask
+      - DataSyncEfsLocation
+      - DataSyncS3Location
+    Properties:
+      ServiceToken: !GetAtt StartDataSyncTaskLambda.Arn
+      TaskArn: !GetAtt DataSyncTask.TaskArn
+
+  DataSyncS3Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: datasync.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess
+
+  # Security Groups
   EcsSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -58,7 +192,7 @@ Resources:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: !GetAtt Vpc.CidrBlock
+          SourceSecurityGroupId: !Ref AlbSecurityGroup
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-ecs-sg
@@ -83,6 +217,10 @@ Resources:
       GroupDescription: Security group for EFS
       VpcId: !Ref VpcId
       SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          CidrIp: !Ref VpcCidr
         - IpProtocol: tcp
           FromPort: 2049
           ToPort: 2049
@@ -122,14 +260,6 @@ Resources:
         - Key: Name
           Value: !Sub ${AWS::StackName}-certificate
 
-  CertificateValidation:
-    Type: AWS::CertificateManager::CertificateValidation
-    Properties:
-      CertificateArn: !Ref Certificate
-      ValidationRecordFQDN: !GetAtt Certificate.DomainValidationOptions.0.ResourceRecord.Name
-      ValidationRecordValue: !GetAtt Certificate.DomainValidationOptions.0.ResourceRecord.Value
-
-
   # RDS MySQL Database
   RdsInstance:
     Type: AWS::RDS::DBInstance
@@ -139,15 +269,17 @@ Resources:
       EngineVersion: 8.0
       DBInstanceClass: !Ref DatabaseInstanceType
       AllocatedStorage: 20
-      StorageType: gp2
-      MasterUsername: !Sub '{{resolve:secretsmanager:${RdsMasterSecret}:SecretString:username}}'
-      MasterUserPassword: !Sub '{{resolve:secretsmanager:${RdsMasterSecret}:SecretString:password}}'
+      StorageType: !Ref DatabaseStorageType
+      MasterUsername: !Ref DatabaseUser
+      ManageMasterUserPassword: true
+      MasterUserSecret:
+        SecretArn: !Ref RdsMasterSecret
       DBName: !Ref DatabaseName
       VPCSecurityGroups:
         - !GetAtt RdsSecurityGroup.GroupId
       DBSubnetGroupName: !Ref RdsSubnetGroup
       MultiAZ: false
-      AvailabilityZone: !Select [0, !GetAZs '']
+      MultiAZ: false
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-rds
@@ -156,8 +288,7 @@ Resources:
     Type: AWS::RDS::DBSubnetGroup
     Properties:
       DBSubnetGroupDescription: Subnet group for WordPress RDS
-      SubnetIds:
-        - !Ref PrivateSubnet1
+      SubnetIds: !Ref PrivateSubnetIds
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-rds-subnet-group
@@ -168,11 +299,6 @@ Resources:
     Properties:
       Name: !Sub ${AWS::StackName}/rds-master-credentials
       Description: "RDS master username and password"
-      GenerateSecretString:
-        SecretStringTemplate: !Sub '{"username": "${DatabaseUser}"}'
-        GenerateStringKey: "password"
-        PasswordLength: 32
-        ExcludeCharacters: '"@/\'
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-rds-master-secret
@@ -191,68 +317,6 @@ Resources:
         - Key: Name
           Value: !Sub ${AWS::StackName}-wordpress-db-secret
 
-  # Secret Rotation
-  SecretRotationLambdaRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: lambda.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-      Policies:
-        - PolicyName: secrets-manager-rotation
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action:
-                  - secretsmanager:DescribeSecret
-                  - secretsmanager:GetSecretValue
-                  - secretsmanager:PutSecretValue
-                  - secretsmanager:UpdateSecretVersionStage
-                Resource: !GetAtt RdsMasterSecret.Arn
-              - Effect: Allow
-                Action:
-                  - secretsmanager:GetRandomPassword
-                Resource: '*'
-              - Effect: Allow
-                Action:
-                  - rds:ModifyDBInstance
-                Resource: !Sub arn:aws:rds:${AWS::Region}:${AWS::AccountId}:db:${RdsInstance}
-
-  SecretRotationLambda:
-    Type: AWS::Lambda::Function
-    Properties:
-      FunctionName: !Sub ${AWS::StackName}-secret-rotation
-      Runtime: python3.9
-      Handler: index.lambda_handler
-      Role: !GetAtt SecretRotationLambdaRole.Arn
-      Code:
-        ZipFile: |
-          import boto3
-          import json
-          import logging
-          
-          logger = logging.getLogger()
-          logger.setLevel(logging.INFO)
-          
-          def lambda_handler(event, context):
-              logger.info(f"Received event: {json.dumps(event)}")
-              # Rotation logic would go here
-              return {"statusCode": 200}
-
-  RdsMasterSecretRotation:
-    Type: AWS::SecretsManager::RotationSchedule
-    Properties:
-      SecretId: !Ref RdsMasterSecret
-      RotationLambdaARN: !GetAtt SecretRotationLambda.Arn
-      RotationRules:
-        AutomaticallyAfterDays: 30
 
   # EFS File System
   EfsFileSystem:
@@ -264,15 +328,23 @@ Resources:
         - Key: Name
           Value: !Sub ${AWS::StackName}-wordpress-efs
 
-  EfsMountTarget:
+  EfsMountTarget1:
     Type: AWS::EFS::MountTarget
     Properties:
       FileSystemId: !Ref EfsFileSystem
       SecurityGroups:
         - !GetAtt EfsSecurityGroup.GroupId
-      SubnetId: !Ref PrivateSubnet1
+      SubnetId: !Select [0, !Ref PrivateSubnetIds]
 
-  EfsAccessPoint:
+  EfsMountTarget2:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref EfsFileSystem
+      SecurityGroups:
+        - !GetAtt EfsSecurityGroup.GroupId
+      SubnetId: !Select [1, !Ref PrivateSubnetIds]
+
+  EfsWordPressAccessPoint:
     Type: AWS::EFS::AccessPoint
     Properties:
       FileSystemId: !Ref EfsFileSystem
@@ -280,11 +352,25 @@ Resources:
         Uid: "82"  # www-data uid in Alpine
         Gid: "82"  # www-data gid in Alpine
       RootDirectory:
-        Path: "/wordpress"
+        Path: !Sub /${AWS::StackName}
         CreationInfo:
           OwnerUid: "82"
           OwnerGid: "82"
           Permissions: "0755"
+
+  EfsNginxConfAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref EfsFileSystem
+      PosixUser:
+        Uid: "0"  # root uid
+        Gid: "0"  # root gid
+      RootDirectory:
+        Path: "/nginx"
+        CreationInfo:
+          OwnerUid: "0"
+          OwnerGid: "0"
+          Permissions: "0777"
 
   # ECS Cluster
   EcsCluster:
@@ -346,14 +432,14 @@ Resources:
             FilesystemId: !Ref EfsFileSystem
             TransitEncryption: ENABLED
             AuthorizationConfig:
-              AccessPointId: !Ref EfsAccessPoint
+              AccessPointId: !Ref EfsWordPressAccessPoint
               IAM: ENABLED
         - Name: nginx-conf
           EFSVolumeConfiguration:
             FilesystemId: !Ref EfsFileSystem
             TransitEncryption: ENABLED
             AuthorizationConfig:
-              AccessPointId: !Ref EfsAccessPoint
+              AccessPointId: !Ref EfsNginxConfAccessPoint
               IAM: ENABLED
       ContainerDefinitions:
         - Name: wordpress
@@ -374,6 +460,24 @@ Resources:
               Value: !Sub '{{resolve:secretsmanager:${WordPressDbSecret}:SecretString:password}}'
             - Name: WORDPRESS_DB_NAME
               Value: !Ref DatabaseName
+            - Name: WORDPRESS_AUTH_KEY
+              Value: 'e121307208185d2abe33106ce89fb4f13fb9f850'
+            - Name: WORDPRESS_SECURE_AUTH_KEY
+              Value: '19b301ef47eff23049707949701260fdc6e6548b'
+            - Name: WORDPRESS_LOGGED_IN_KEY
+              Value: '22aa65bc9d9636eade431613a6b7d83f349f3834'
+            - Name: WORDPRESS_NONCE_KEY
+              Value: '7d0254b282d59e2f44e193c94376a9dddd740381'
+            - Name: WORDPRESS_AUTH_SALT
+              Value: 'f1a5006d69a47517c807be82f0a56e42dd3f4119'
+            - Name: WORDPRESS_SECURE_AUTH_SALT
+              Value: 'dcfa79bb264523fea8daf55e1b6f61547ba06935'
+            - Name: WORDPRESS_LOGGED_IN_SALT
+              Value: '2d25c553688ab9532145ee77ac9c7989fd3b0f7d'
+            - Name: WORDPRESS_NONCE_SALT
+              Value: '27e8ef4cc0631c9f89e497fce5f102ccc646f2bf'
+            - Name: WORDPRESS_TABLE_PREFIX
+              Value: 'wp_'
           MountPoints:
             - SourceVolume: wordpress-content
               ContainerPath: /var/www/html
@@ -396,6 +500,8 @@ Resources:
               ReadOnly: true
             - SourceVolume: nginx-conf
               ContainerPath: /etc/nginx/conf.d
+            - SourceVolume: nginx-conf
+              ContainerPath: /var/log/nginx
           DependsOn:
             - ContainerName: wordpress
               Condition: START
@@ -411,6 +517,8 @@ Resources:
                   root /var/www/html;
                   index index.php;
                   
+                  error_log /var/log/nginx/error.log;
+
                   # Cache static files
                   location ~* \.(jpg|jpeg|png|gif|ico|css|js)$ {
                     expires 30d;
@@ -450,19 +558,19 @@ Resources:
           AssignPublicIp: DISABLED
           SecurityGroups:
             - !Ref EcsSecurityGroup
-          Subnets:
-            - !Ref PrivateSubnet1
+          Subnets: !Ref PrivateSubnetIds
       LoadBalancers:
         - ContainerName: nginx
           ContainerPort: 80
           TargetGroupArn: !Ref TargetGroup
+      HealthCheckGracePeriodSeconds: 60
       HealthCheckGracePeriodSeconds: 300
 
   # Application Load Balancer
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
-      Name: !Sub ${AWS::StackName}-wordpress-alb
+      Name: !Sub ${AWS::StackName}-alb
       Scheme: internet-facing
       LoadBalancerAttributes:
         - Key: idle_timeout.timeout_seconds
@@ -472,7 +580,7 @@ Resources:
       Subnets: !Ref PublicSubnetIds
       Tags:
         - Key: Name
-          Value: !Sub ${AWS::StackName}-wordpress-alb
+          Value: !Sub ${AWS::StackName}-alb
 
   TargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
