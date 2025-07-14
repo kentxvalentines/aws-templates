@@ -1,4 +1,17 @@
 <?php
+
+function getenv_docker($env, $default) {
+    if ($file_env = getenv($env . '_FILE')) {
+        return rtrim(file_get_contents($file_env), "\r\n");
+    }
+    else if (($val = getenv($env)) !== false) {
+        return $val;
+    }
+    else {
+        return $default;
+    }
+}
+
 /**
  * The base configuration for WordPress
  *
@@ -20,16 +33,16 @@
 
 // ** MySQL settings - You can get this info from your web host ** //
 /** The name of the database for WordPress */
-define( 'DB_NAME', getenv('WORDPRESS_DB_NAME') );
+define( 'DB_NAME', getenv_docker('WORDPRESS_DB_NAME', 'wordpress') );
 
 /** MySQL database username */
-define( 'DB_USER', getenv('WORDPRESS_DB_USER') );
+define( 'DB_USER', getenv_docker('WORDPRESS_DB_USER', 'wordpress') );
 
 /** MySQL database password */
-define( 'DB_PASSWORD', getenv('WORDPRESS_DB_PASSWORD') );
+define( 'DB_PASSWORD', getenv_docker('WORDPRESS_DB_PASSWORD', 'password') );
 
 /** MySQL hostname */
-define( 'DB_HOST', getenv('WORDPRESS_DB_HOST') );
+define( 'DB_HOST', getenv_docker('WORDPRESS_DB_HOST', 'localhost') );
 
 /** Database Charset to use in creating database tables. */
 define( 'DB_CHARSET', 'utf8' );

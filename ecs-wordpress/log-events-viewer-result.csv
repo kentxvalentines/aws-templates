@@ -1,0 +1,35 @@
+timestamp,message
+1752253011567,"INIT_START Runtime Version: python:3.9.v101	Runtime Version ARN: arn:aws:lambda:ap-southeast-5::runtime:af29e10439856e364100c5dec1ce9c55d44feb2772258f7a7e480a95474aa18f
+"
+1752253011782,"START RequestId: 0897e618-6d7c-40ff-b387-7a7b5aa76d77 Version: $LATEST
+"
+1752253013919,"Response body:
+"
+1752253013919,"{""Status"": ""FAILED"", ""Reason"": ""See the details in CloudWatch Log Stream: 2025/07/11/[$LATEST]061f21e5188149e28de79b63c4b24e10"", ""PhysicalResourceId"": ""2025/07/11/[$LATEST]061f21e5188149e28de79b63c4b24e10"", ""StackId"": ""arn:aws:cloudformation:ap-southeast-5:255470328584:stack/mykasihv3/b1170380-5e77-11f0-b7eb-0e9c3a3e7182"", ""RequestId"": ""5cba9621-7de2-46cd-9d49-0f616021339b"", ""LogicalResourceId"": ""StartDataSyncTaskCustomResource"", ""NoEcho"": false, ""Data"": {""Error"": ""An error occurred (InvalidRequestException) when calling the StartTaskExecution operation: Invalid request made for describing ENI.""}}
+"
+1752253014203,"Status code: 200
+"
+1752253014203,"S3 Request id: 2C07J9TSEQ7D3M1W
+"
+1752253014203,"S3 Request id 2 / host id: 7IpYb3v6yIbNHvkkwmDMqxSOKFW3ZQjNkYZbW3eEGWkQl3M6cgkcCk+P+6lPWweBH3EuEjWBXZ4=
+"
+1752253014240,"END RequestId: 0897e618-6d7c-40ff-b387-7a7b5aa76d77
+"
+1752253014240,"REPORT RequestId: 0897e618-6d7c-40ff-b387-7a7b5aa76d77	Duration: 2457.65 ms	Billed Duration: 2458 ms	Memory Size: 128 MB	Max Memory Used: 80 MB	Init Duration: 212.32 ms	
+"
+1752253017603,"START RequestId: b6ac9986-1bed-4d66-bb2a-fefeda4e429a Version: $LATEST
+"
+1752253017604,"Response body:
+"
+1752253017604,"{""Status"": ""SUCCESS"", ""Reason"": ""See the details in CloudWatch Log Stream: 2025/07/11/[$LATEST]061f21e5188149e28de79b63c4b24e10"", ""PhysicalResourceId"": ""2025/07/11/[$LATEST]061f21e5188149e28de79b63c4b24e10"", ""StackId"": ""arn:aws:cloudformation:ap-southeast-5:255470328584:stack/mykasihv3/b1170380-5e77-11f0-b7eb-0e9c3a3e7182"", ""RequestId"": ""17b25c8b-75e4-4c67-8917-58070ba42a0d"", ""LogicalResourceId"": ""StartDataSyncTaskCustomResource"", ""NoEcho"": false, ""Data"": {}}
+"
+1752253017626,"Status code: 200
+"
+1752253017626,"S3 Request id: EW2VNYZ8QZEHCC9Z
+"
+1752253017626,"S3 Request id 2 / host id: t7lzQxTUrg9j/OanT4vIXhp+YdQvwHT03rJxviH9Wj+cG9pbnUKyKS23397YuUvGrJ7hJDyyshw=
+"
+1752253017640,"END RequestId: b6ac9986-1bed-4d66-bb2a-fefeda4e429a
+"
+1752253017640,"REPORT RequestId: b6ac9986-1bed-4d66-bb2a-fefeda4e429a	Duration: 35.87 ms	Billed Duration: 36 ms	Memory Size: 128 MB	Max Memory Used: 80 MB	
+"

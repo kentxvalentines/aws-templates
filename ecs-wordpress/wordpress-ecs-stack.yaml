@@ -55,12 +55,20 @@ Parameters:
     Description: The CIDR block for the VPC.
     Default: 10.0.0.0/16
 
+  WordPressAdminSecretArn:
+    Type: String
+    Description: The ARN of the WordPress admin credentials secret
+
+  PyMySqlLayerArn:
+    Type: String
+    Description: The ARN of the PyMySQL Lambda Layer version
+
 Resources:
   DataSyncS3Location:
     Type: AWS::DataSync::LocationS3
     Properties:
       S3BucketArn: !Sub arn:aws:s3:::mykasih-wp-bin
-      Subdirectory: /wordpress
+      Subdirectory: /
       S3Config:
         BucketAccessRoleArn: !GetAtt DataSyncS3Role.Arn
 
@@ -71,7 +79,7 @@ Resources:
       - EfsMountTarget2
     Properties:
       EfsFilesystemArn: !GetAtt EfsFileSystem.Arn
-      Subdirectory: !Sub /${AWS::StackName}
+      Subdirectory: /
       Ec2Config:
         SecurityGroupArns:
           - !Join
@@ -96,7 +104,10 @@ Resources:
     Properties:
       SourceLocationArn: !Ref DataSyncS3Location
       DestinationLocationArn: !Ref DataSyncEfsLocation
-      Name: !Sub ${AWS::StackName}-wordpress-efs-population
+      Name: !Sub ${AWS::StackName}-efs-population
+      Includes:
+        - FilterType: SIMPLE_PATTERN
+          Value: /wordpress|/nginx
       Options:
         VerifyMode: ONLY_FILES_TRANSFERRED
         OverwriteMode: ALWAYS
@@ -130,7 +141,16 @@ Resources:
               - Effect: Allow
                 Action:
                   - datasync:StartTaskExecution
-                Resource: !GetAtt DataSyncTask.TaskArn
+                Resource:
+                  - !GetAtt DataSyncTask.TaskArn
+              - Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DeleteNetworkInterface
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeSecurityGroups
+                Resource: "*"
 
   StartDataSyncTaskLambda:
     Type: AWS::Lambda::Function
@@ -161,7 +181,7 @@ Resources:
 
   StartDataSyncTaskCustomResource:
     Type: AWS::CloudFormation::CustomResource
-    DependsOn: 
+    DependsOn:
       - DataSyncTask
       - DataSyncEfsLocation
       - DataSyncS3Location
@@ -207,9 +227,22 @@ Resources:
           FromPort: 3306
           ToPort: 3306
           SourceSecurityGroupId: !Ref EcsSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          SourceSecurityGroupId: !Ref LambdaSecurityGroup
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-rds-sg
+
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for the DB User Creator Lambda
+      VpcId: !Ref VpcId
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-lambda-sg
 
   EfsSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -270,15 +303,12 @@ Resources:
       DBInstanceClass: !Ref DatabaseInstanceType
       AllocatedStorage: 20
       StorageType: !Ref DatabaseStorageType
-      MasterUsername: !Ref DatabaseUser
-      ManageMasterUserPassword: true
-      MasterUserSecret:
-        SecretArn: !Ref RdsMasterSecret
+      MasterUsername: !Sub '{{resolve:secretsmanager:${RdsMasterSecret}:SecretString:username}}'
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${RdsMasterSecret}:SecretString:password}}'
       DBName: !Ref DatabaseName
       VPCSecurityGroups:
         - !GetAtt RdsSecurityGroup.GroupId
       DBSubnetGroupName: !Ref RdsSubnetGroup
-      MultiAZ: false
       MultiAZ: false
       Tags:
         - Key: Name
@@ -298,7 +328,16 @@ Resources:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub ${AWS::StackName}/rds-master-credentials
-      Description: "RDS master username and password"
+      Description: "RDS master username and password, managed by CloudFormation."
+      GenerateSecretString:
+        SecretStringTemplate: !Join
+          - ''
+          - - '{"username": "'
+            - !Ref DatabaseUser
+            - '"}'
+        GenerateStringKey: "password"
+        PasswordLength: 32
+        ExcludeCharacters: '"@/\'
       Tags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-rds-master-secret
@@ -317,6 +356,125 @@ Resources:
         - Key: Name
           Value: !Sub ${AWS::StackName}-wordpress-db-secret
 
+  DbUserCreatorLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: !Sub ${AWS::StackName}-db-user-creator-policy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref RdsMasterSecret
+                  - !Ref WordPressDbSecret
+
+  DbUserCreatorLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-db-user-creator
+      Layers:
+        - !Ref PyMySqlLayerArn
+      Runtime: python3.9
+      Handler: index.lambda_handler
+      Role: !GetAtt DbUserCreatorLambdaRole.Arn
+      Timeout: 120
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds: !Ref PrivateSubnetIds
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+          import json
+          import pymysql
+          import logging
+
+          logger = logging.getLogger()
+          logger.setLevel(logging.INFO)
+
+          def get_secret(secret_name):
+              client = boto3.client('secretsmanager')
+              secret_value = client.get_secret_value(SecretId=secret_name)
+              return json.loads(secret_value['SecretString'])
+
+          def lambda_handler(event, context):
+              request_type = event.get('RequestType', 'Create')
+              if request_type == 'Delete':
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                  return
+
+              props = event['ResourceProperties']
+              master_secret_arn = props['MasterSecretArn']
+              app_secret_arn = props['AppSecretArn']
+              db_host = props['DbHost']
+              db_name = props['DbName']
+
+              try:
+                  # The DependsOn attribute on the custom resource ensures the DB is ready.
+                  # The secrets are also created by CloudFormation and will be available.
+                  master_creds = get_secret(master_secret_arn)
+                  app_creds = get_secret(app_secret_arn)
+
+                  logger.info(f"Connecting to DB host {db_host} with master user")
+                  connection = pymysql.connect(
+                      host=db_host,
+                      user=master_creds['username'],
+                      password=master_creds['password'],
+                      db=db_name,
+                      connect_timeout=10
+                  )
+                  logger.info("Successfully connected to database")
+
+                  app_user = app_creds['username']
+                  app_password = app_creds['password']
+
+                  with connection.cursor() as cursor:
+                      logger.info(f"Creating user '{app_user}'")
+                      cursor.execute("CREATE USER IF NOT EXISTS %s@'%%' IDENTIFIED BY %s", (app_user, app_password))
+                      
+                      logger.info(f"Granting privileges to '{app_user}' on database '{db_name}'")
+                      cursor.execute(f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO %s@'%%'", (app_user,))
+                      
+                      logger.info("Flushing privileges")
+                      cursor.execute("FLUSH PRIVILEGES")
+                  
+                  connection.commit()
+                  logger.info("Database user created and privileges granted successfully")
+
+              except Exception as e:
+                  logger.error(f"An error occurred: {e}")
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {'Error': str(e)})
+                  return
+              finally:
+                  if 'connection' in locals() and connection.open:
+                      connection.close()
+
+              cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+
+  DbUserCreator:
+    Type: AWS::CloudFormation::CustomResource
+    Version: "1.0"
+    DependsOn:
+      - RdsInstance
+    Properties:
+      ServiceToken: !GetAtt DbUserCreatorLambda.Arn
+      MasterSecretArn: !Ref RdsMasterSecret
+      AppSecretArn: !Ref WordPressDbSecret
+      DbHost: !GetAtt RdsInstance.Endpoint.Address
+      DbName: !Ref DatabaseName
 
   # EFS File System
   EfsFileSystem:
@@ -349,10 +507,10 @@ Resources:
     Properties:
       FileSystemId: !Ref EfsFileSystem
       PosixUser:
-        Uid: "82"  # www-data uid in Alpine
-        Gid: "82"  # www-data gid in Alpine
+        Uid: "82"
+        Gid: "82"
       RootDirectory:
-        Path: !Sub /${AWS::StackName}
+        Path: "/wordpress"
         CreationInfo:
           OwnerUid: "82"
           OwnerGid: "82"
@@ -363,8 +521,8 @@ Resources:
     Properties:
       FileSystemId: !Ref EfsFileSystem
       PosixUser:
-        Uid: "0"  # root uid
-        Gid: "0"  # root gid
+        Uid: "0"
+        Gid: "0"
       RootDirectory:
         Path: "/nginx"
         CreationInfo:
@@ -406,6 +564,18 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/AmazonElasticFileSystemClientReadWriteAccess
+      Policies:
+        - PolicyName: !Sub ${AWS::StackName}-ecs-exec-policy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "ssmmessages:CreateControlChannel"
+                  - "ssmmessages:CreateDataChannel"
+                  - "ssmmessages:OpenControlChannel"
+                  - "ssmmessages:OpenDataChannel"
+                Resource: "*"
 
   # Log Group
   WordPressLogGroup:
@@ -441,6 +611,13 @@ Resources:
             AuthorizationConfig:
               AccessPointId: !Ref EfsNginxConfAccessPoint
               IAM: ENABLED
+        - Name: entrypoint-script
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref EfsFileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref EfsWordPressAccessPoint
+              IAM: ENABLED
       ContainerDefinitions:
         - Name: wordpress
           Image: wordpress:php8.2-fpm-alpine
@@ -460,27 +637,30 @@ Resources:
               Value: !Sub '{{resolve:secretsmanager:${WordPressDbSecret}:SecretString:password}}'
             - Name: WORDPRESS_DB_NAME
               Value: !Ref DatabaseName
-            - Name: WORDPRESS_AUTH_KEY
-              Value: 'e121307208185d2abe33106ce89fb4f13fb9f850'
-            - Name: WORDPRESS_SECURE_AUTH_KEY
-              Value: '19b301ef47eff23049707949701260fdc6e6548b'
-            - Name: WORDPRESS_LOGGED_IN_KEY
-              Value: '22aa65bc9d9636eade431613a6b7d83f349f3834'
-            - Name: WORDPRESS_NONCE_KEY
-              Value: '7d0254b282d59e2f44e193c94376a9dddd740381'
-            - Name: WORDPRESS_AUTH_SALT
-              Value: 'f1a5006d69a47517c807be82f0a56e42dd3f4119'
-            - Name: WORDPRESS_SECURE_AUTH_SALT
-              Value: 'dcfa79bb264523fea8daf55e1b6f61547ba06935'
-            - Name: WORDPRESS_LOGGED_IN_SALT
-              Value: '2d25c553688ab9532145ee77ac9c7989fd3b0f7d'
-            - Name: WORDPRESS_NONCE_SALT
-              Value: '27e8ef4cc0631c9f89e497fce5f102ccc646f2bf'
-            - Name: WORDPRESS_TABLE_PREFIX
-              Value: 'wp_'
+            - Name: WORDPRESS_URL
+              Value: !Sub https://${DomainName}
+            - Name: WORDPRESS_TITLE
+              Value: !Ref DomainName
+          Secrets:
+            - Name: WORDPRESS_ADMIN_USER
+              ValueFrom: !Sub "${WordPressAdminSecretArn}:username::"
+            - Name: WORDPRESS_ADMIN_PASSWORD
+              ValueFrom: !Sub "${WordPressAdminSecretArn}:password::"
+            - Name: WORDPRESS_ADMIN_EMAIL
+              ValueFrom: !Sub "${WordPressAdminSecretArn}:email::"
+          EntryPoint:
+            - sh
+            - -c
+            - |
+              cp /docker-entrypoint.sh /var/www/html/docker-entrypoint.sh
+              chmod +x /var/www/html/docker-entrypoint.sh
+              /var/www/html/docker-entrypoint.sh php-fpm
           MountPoints:
             - SourceVolume: wordpress-content
               ContainerPath: /var/www/html
+            - SourceVolume: entrypoint-script
+              ContainerPath: /docker-entrypoint.sh
+              ReadOnly: true
         - Name: nginx
           Image: nginx:alpine
           Essential: true
@@ -500,6 +680,7 @@ Resources:
               ReadOnly: true
             - SourceVolume: nginx-conf
               ContainerPath: /etc/nginx/conf.d
+              ReadOnly: true
             - SourceVolume: nginx-conf
               ContainerPath: /var/log/nginx
           DependsOn:
@@ -509,43 +690,22 @@ Resources:
             - sh
             - -c
             - |
-              if [ ! -f /etc/nginx/conf.d/default.conf ]; then
-                echo 'server {
-                  listen 80;
-                  server_name _;
-                  
-                  root /var/www/html;
-                  index index.php;
-                  
-                  error_log /var/log/nginx/error.log;
-
-                  # Cache static files
-                  location ~* \.(jpg|jpeg|png|gif|ico|css|js)$ {
-                    expires 30d;
-                    add_header Cache-Control "public, no-transform";
-                  }
-                  
-                  # Pass PHP scripts to WordPress container
-                  location ~ \.php$ {
-                    fastcgi_pass 127.0.0.1:9000;
-                    fastcgi_index index.php;
-                    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-                    include fastcgi_params;
-                  }
-                  
-                  location / {
-                    try_files $uri $uri/ /index.php?$args;
-                  }
-                }' > /etc/nginx/conf.d/default.conf
-              fi
+              while [ ! -f /etc/nginx/conf.d/default.conf ]; do
+                echo "Waiting for nginx config file..."
+                sleep 5
+              done
               nginx -g 'daemon off;'
 
   # ECS Service
   WordPressService:
     Type: AWS::ECS::Service
-    DependsOn: AlbListener
+    DependsOn:
+      - AlbListener
+      - RdsInstance
+      - DbUserCreator
     Properties:
       ServiceName: !Sub ${AWS::StackName}-wordpress-service
+      EnableExecuteCommand: true
       Cluster: !Ref EcsCluster
       TaskDefinition: !Ref WordPressTaskDefinition
       DeploymentConfiguration:
