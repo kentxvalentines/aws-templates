@@ -346,9 +346,13 @@ Resources:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub ${AWS::StackName}/wordpress-db-credentials
-      Description: "WordPress database username and password"
+      Description: "WordPress database credentials"
       GenerateSecretString:
-        SecretStringTemplate: !Sub '{"username": "wordpress_user"}'
+        SecretStringTemplate: !Sub '{
+          "username": "wordpress_user",
+          "dbname": "${DatabaseName}",
+          "host": "${RdsInstance.Endpoint.Address}"
+        }'
         GenerateStringKey: "password"
         PasswordLength: 32
         ExcludeCharacters: '"@/\'
@@ -375,7 +379,7 @@ Resources:
             Statement:
               - Effect: Allow
                 Action:
-                  - secretsmanager:GetSecretValue
+                  - "secretsmanager:GetSecretValue"
                 Resource:
                   - !Ref RdsMasterSecret
                   - !Ref WordPressDbSecret
@@ -419,14 +423,15 @@ Resources:
               props = event['ResourceProperties']
               master_secret_arn = props['MasterSecretArn']
               app_secret_arn = props['AppSecretArn']
-              db_host = props['DbHost']
-              db_name = props['DbName']
 
               try:
                   # The DependsOn attribute on the custom resource ensures the DB is ready.
                   # The secrets are also created by CloudFormation and will be available.
                   master_creds = get_secret(master_secret_arn)
                   app_creds = get_secret(app_secret_arn)
+
+                  db_host = app_creds['host']
+                  db_name = app_creds['dbname']
 
                   logger.info(f"Connecting to DB host {db_host} with master user")
                   connection = pymysql.connect(
@@ -473,8 +478,6 @@ Resources:
       ServiceToken: !GetAtt DbUserCreatorLambda.Arn
       MasterSecretArn: !Ref RdsMasterSecret
       AppSecretArn: !Ref WordPressDbSecret
-      DbHost: !GetAtt RdsInstance.Endpoint.Address
-      DbName: !Ref DatabaseName
 
   # EFS File System
   EfsFileSystem:
@@ -549,7 +552,17 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
-        - arn:aws:iam::aws:policy/SecretsManagerReadWrite
+      Policies:
+        - PolicyName: !Sub ${AWS::StackName}-ecs-secrets-policy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "secretsmanager:GetSecretValue"
+                Resource:
+                  - !Ref WordPressDbSecret
+                  - !Ref WordPressAdminSecretArn
 
   # Task Role
   TaskRole:
@@ -629,19 +642,19 @@ Resources:
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: wordpress
           Environment:
-            - Name: WORDPRESS_DB_HOST
-              Value: !GetAtt RdsInstance.Endpoint.Address
-            - Name: WORDPRESS_DB_USER
-              Value: !Sub '{{resolve:secretsmanager:${WordPressDbSecret}:SecretString:username}}'
-            - Name: WORDPRESS_DB_PASSWORD
-              Value: !Sub '{{resolve:secretsmanager:${WordPressDbSecret}:SecretString:password}}'
-            - Name: WORDPRESS_DB_NAME
-              Value: !Ref DatabaseName
             - Name: WORDPRESS_URL
               Value: !Sub https://${DomainName}
             - Name: WORDPRESS_TITLE
               Value: !Ref DomainName
           Secrets:
+            - Name: WORDPRESS_DB_HOST
+              ValueFrom: !Sub "${WordPressDbSecret}:host::"
+            - Name: WORDPRESS_DB_USER
+              ValueFrom: !Sub "${WordPressDbSecret}:username::"
+            - Name: WORDPRESS_DB_PASSWORD
+              ValueFrom: !Sub "${WordPressDbSecret}:password::"
+            - Name: WORDPRESS_DB_NAME
+              ValueFrom: !Sub "${WordPressDbSecret}:dbname::"
             - Name: WORDPRESS_ADMIN_USER
               ValueFrom: !Sub "${WordPressAdminSecretArn}:username::"
             - Name: WORDPRESS_ADMIN_PASSWORD
