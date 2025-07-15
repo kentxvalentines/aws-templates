@@ -108,6 +108,8 @@ Resources:
       Includes:
         - FilterType: SIMPLE_PATTERN
           Value: /wordpress|/nginx
+        - FilterType: SIMPLE_PATTERN
+          Value: /config/php/php.ini
       Options:
         VerifyMode: ONLY_FILES_TRANSFERRED
         OverwriteMode: ALWAYS
@@ -533,6 +535,20 @@ Resources:
           OwnerGid: "0"
           Permissions: "0777"
 
+  EfsPhpConfigAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref EfsFileSystem
+      PosixUser:
+        Uid: "82"
+        Gid: "82"
+      RootDirectory:
+        Path: "/config/php"
+        CreationInfo:
+          OwnerUid: "82"
+          OwnerGid: "82"
+          Permissions: "0755"
+
   # ECS Cluster
   EcsCluster:
     Type: AWS::ECS::Cluster
@@ -631,6 +647,13 @@ Resources:
             AuthorizationConfig:
               AccessPointId: !Ref EfsWordPressAccessPoint
               IAM: ENABLED
+        - Name: php-config
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref EfsFileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref EfsPhpConfigAccessPoint
+              IAM: ENABLED
       ContainerDefinitions:
         - Name: wordpress
           Image: wordpress:php8.2-fpm-alpine
@@ -662,17 +685,16 @@ Resources:
             - Name: WORDPRESS_ADMIN_EMAIL
               ValueFrom: !Sub "${WordPressAdminSecretArn}:email::"
           EntryPoint:
-            - sh
-            - -c
-            - |
-              cp /docker-entrypoint.sh /var/www/html/docker-entrypoint.sh
-              chmod +x /var/www/html/docker-entrypoint.sh
-              /var/www/html/docker-entrypoint.sh php-fpm
+            - /var/www/html/docker-entrypoint.sh
+            - php-fpm
           MountPoints:
             - SourceVolume: wordpress-content
               ContainerPath: /var/www/html
             - SourceVolume: entrypoint-script
               ContainerPath: /docker-entrypoint.sh
+              ReadOnly: true
+            - SourceVolume: php-config
+              ContainerPath: /mnt/config/php
               ReadOnly: true
         - Name: nginx
           Image: nginx:alpine

@@ -16,6 +16,11 @@ if [ "${1:0:1}" = '-' ]; then
 fi
 
 if [ "$1" = 'php-fpm' ]; then
+    if [ -f /mnt/config/php/php.ini ]; then
+        echo "Custom php.ini found, copying to /usr/local/etc/php/conf.d/custom.ini"
+        cp /mnt/config/php/php.ini /usr/local/etc/php/conf.d/custom.ini
+    fi
+
     if [ ! -f /var/www/html/wp-config.php ]; then
         echo "wp-config.php not found, copying sample"
         cp /var/www/html/wp-config-sample.php /var/www/html/wp-config.php
