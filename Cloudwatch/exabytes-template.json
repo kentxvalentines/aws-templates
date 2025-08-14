@@ -10,25 +10,25 @@
                       {
                             "file_path": "/var/www/celcomdigi.daythree.ai/log/*",
                             "log_group_name": "EC2-Instances-Logging",
-                            "log_stream_name": "{instance_id}-ipak5 Server",
+                            "log_stream_name": "{hostname}-{instance_id}-ipak5 Server",
                             "timestamp_format": "%H:%M:%S %y %b %-d"
                       },
           {
                             "file_path": "/var/log/apache2/access.log",
                             "log_group_name": "apache-accces-Logging",
-                            "log_stream_name": "{instance_id}-ipak5 Apache2-accesslog",
+                            "log_stream_name": "{hostname}-{instance_id}-ipak5 Apache2-accesslog",
                             "timestamp_format": "%H:%M:%S %y %b %-d"
                       },
           {
                             "file_path": "/var/log/apache2/error.log",
                             "log_group_name": "apache-error-Logging",
-                            "log_stream_name": "{instance_id}-ipak5-Apache2-errorlog",
+                            "log_stream_name": "{hostname}-{instance_id}-ipak5-Apache2-errorlog",
                             "timestamp_format": "%H:%M:%S %y %b %-d"
                       },
           {
                             "file_path": "/var/log/ps.log",
                             "log_group_name": "process-logging",
-                            "log_stream_name": "{instance_id}-ipak5-processes-log",
+                            "log_stream_name": "{hostname}-{instance_id}-ipak5-processes-log",
                             "timestamp_format": "%H:%M:%S %y %b %-d"
                       }
                           
@@ -37,7 +37,7 @@
           }
         },
                 "metrics": {
-                        "namespace" : "ec2-Metrics",
+                        "namespace" : "CWAgent",
                         "append_dimensions": {
                                 "AutoScalingGroupName": "${aws:AutoScalingGroupName}",
                                 "ImageId": "${aws:ImageId}",
