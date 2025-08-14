@@ -65,8 +65,8 @@ tlsdetails STRUCT<
   ciphersuite:STRING,
   clientprovidedhostheader:STRING>
 )
-PARTITIONED BY (organization string, account string, region string, year string, month string, day string)
+PARTITIONED BY (account string, region string, year string, month string, day string)
 ROW FORMAT SERDE 'org.apache.hive.hcatalog.data.JsonSerDe'
 STORED AS INPUTFORMAT 'com.amazon.emr.cloudtrail.CloudTrailInputFormat'
 OUTPUTFORMAT 'org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat'
-LOCATION 's3://aws-cloudtrail-logs-774412615956-d03eee15/AWSLogs/';
+LOCATION 's3://aws-cloudtrail-logs-774412615956-d03eee15/AWSLogs/o-ncqo5pyvzu/';
