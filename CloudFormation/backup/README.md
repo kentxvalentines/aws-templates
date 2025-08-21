@@ -35,7 +35,7 @@ The following AWS resources are created by this template:
 *   **`BackupRole`**: An IAM role that AWS Backup assumes to perform backup operations. It includes the `AWSBackupServiceRolePolicyForBackup` managed policy.
 *   **`BackupVault`**: An AWS Backup vault where the backups will be stored.
 *   **`BackupPlan`**: An AWS Backup plan named `EC2-Daily-Backup-Plan` with a rule `Daily-EC2-Backups`. This rule specifies the target backup vault, schedule, start/completion windows, and a 35-day lifecycle retention.
-*   **`BackupSelection`**: Defines which resources are included in the backup plan. It selects EC2 instances based on the `BackupTagKey` and `BackupTagValue` parameters.
+*   **`BackupSelection`**: Defines which resources are included in the backup plan. It selects EC2 instances based on the key name `Backup` and value equals to `true` parameters.
 
 ## Outputs
 
