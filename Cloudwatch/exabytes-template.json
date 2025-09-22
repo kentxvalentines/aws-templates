@@ -10,19 +10,19 @@
 					{
 						"file_path": "/var/www/celcomdigi.daythree.ai/log/*",
 						"log_group_name": "EC2-Instances-Logging",
-						"log_stream_name": "{instance_id}-Daythree_Digital-celcomdigi.ai-App Server",
+						"log_stream_name": "{instance_id}-{hostname}-App Server",
 						"timestamp_format": "%H:%M:%S %y %b %-d"
 					},
 					{
 						"file_path": "/var/log/*",
 						"log_group_name": "apache-accces-Logging",
-						"log_stream_name": "{instance_id}-Daythree_Digital-celcomdigi-App Server-var/log-accesslog",
+						"log_stream_name": "{instance_id}-{hostname}-var/log-accesslog",
 						"timestamp_format": "%H:%M:%S %y %b %-d"
 					},
 					{
 						"file_path": "/var/log/httpd/error_log",
 						"log_group_name": "apache-accces-Logging",
-						"log_stream_name": "{instance_id}--Daythree_Digital-httpd-errorlog",
+						"log_stream_name": "{instance_id}-{hostname}-httpd-errorlog",
 						"timestamp_format": "%H:%M:%S %y %b %-d"
 					}
 				]
@@ -99,6 +99,7 @@
 			}
 		},
 		"append_dimensions": {
+			"AutoScalingGroupName": "${aws:AutoScalingGroupName}",
 			"InstanceId": "${aws:InstanceId}",
 			"ImageId": "${aws:ImageId}",
 			"InstanceType": "${aws:InstanceType}"

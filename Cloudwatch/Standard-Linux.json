@@ -74,6 +74,7 @@
             }
         },
         "append_dimensions": {
+            "AutoScalingGroupName": "${aws:AutoScalingGroupName}",
             "InstanceId": "${aws:InstanceId}",
             "ImageId": "${aws:ImageId}",
             "InstanceType": "${aws:InstanceType}"
