@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  CloudFormation template to provision a Lightsail instance with Plesk
+  and a static IP.
+
+Parameters:
+  InstanceName:
+    Type: String
+    Default: Plesk-Web-Admin
+    Description: The name of the Lightsail instance.
+
+Resources:
+  PleskInstance:
+    Type: AWS::Lightsail::Instance
+    Properties:
+      InstanceName: !Ref InstanceName
+      BlueprintId: plesk_ubuntu_byol
+      BundleId: medium_2_0 # 2 vCPU, 2 GB RAM, 60 GB SSD, 3 TB Transfer
+      Tags:
+        - Key: App
+          Value: Plesk
+
+  PleskStaticIp:
+    Type: AWS::Lightsail::StaticIp
+    Properties:
+      StaticIpName: !Sub '${InstanceName}-StaticIP'
+      AttachedTo: !Ref PleskInstance
+
+Outputs:
+  InstanceName:
+    Description: The name of the Lightsail instance.
+    Value: !Ref PleskInstance
+  StaticIpAddress:
+    Description: The static IP address of the Lightsail instance.
+    Value: !Ref PleskStaticIp
+  PublicIpAddress:
+    Description: The public IP address of the Lightsail instance.
+    Value: !GetAtt PleskInstance.PublicIpAddress
