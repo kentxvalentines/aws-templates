@@ -1,4 +1,12 @@
 Resources:
+  EC2SSMInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Path: /
+      Roles:
+        - Ref: EC2SSMRole
+      InstanceProfileName: EC2SSMInstanceProfile
+
   EC2SSMRole:
     Type: AWS::IAM::Role
     Properties:
