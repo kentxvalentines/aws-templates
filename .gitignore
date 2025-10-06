@@ -1,1 +1,30 @@
 .DS_Store
+
+# Sensitive files
+*.pem
+*.key
+*.p12
+*.pfx
+.env
+.env.*
+credentials.json
+*credentials*
+*secret*
+
+# Log files and outputs
+*.log
+*.csv
+log-events-viewer-result.*
+cloudformation-stack-outputs.*
+
+# AWS specific
+.aws/
+aws-exports.*
+
+# Temporary files
+*.tmp
+*.temp
+.cache/
+
+# Wordpress files
+ecs-wordpress/wordpress/

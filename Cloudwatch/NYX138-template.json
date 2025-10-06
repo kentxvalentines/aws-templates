@@ -6,23 +6,17 @@
 	"logs": {
 		"logs_collected": {
 			"files": {
-				"collect_list": [
+				"collect_list": [					
 					{
-						"file_path": "/var/www/celcomdigi.daythree.ai/log/*",
-						"log_group_name": "EC2-Instances-Logging",
-						"log_stream_name": "{instance_id}-{hostname}-App Server",
-						"timestamp_format": "%H:%M:%S %y %b %-d"
-					},
-					{
-						"file_path": "/var/log/*",
-						"log_group_name": "apache-accces-Logging",
-						"log_stream_name": "{instance_id}-{hostname}-var/log-accesslog",
+						"file_path": "/var/log/httpd/access_log",
+						"log_group_name": "apache-logs",
+						"log_stream_name": "{instance_id}-{hostname}-accesslog",
 						"timestamp_format": "%H:%M:%S %y %b %-d"
 					},
 					{
 						"file_path": "/var/log/httpd/error_log",
-						"log_group_name": "apache-accces-Logging",
-						"log_stream_name": "{instance_id}-{hostname}-httpd-errorlog",
+						"log_group_name": "apache-logs",
+						"log_stream_name": "{instance_id}-{hostname}-errorlog",
 						"timestamp_format": "%H:%M:%S %y %b %-d"
 					}
 				]

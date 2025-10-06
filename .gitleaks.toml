@@ -1,0 +1,15 @@
+# Gitleaks configuration file
+# This file whitelists known false positives and example values
+
+title = "AWS Templates Gitleaks Config"
+
+[allowlist]
+description = "Known false positives and example values"
+paths = [
+    '''.*akismet.*class\.akismet-rest-api\.php''',
+    '''.*twentytwentyfive.*page-cv-bio\.php''',
+]
+regexes = [
+    '''1234567890abcd''',  # Akismet example key
+    '''twentytwentyfive''', # WordPress theme name
+]
